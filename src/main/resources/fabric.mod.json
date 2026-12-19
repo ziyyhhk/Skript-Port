@@ -12,6 +12,9 @@
   },
   "license": "GPL-3.0",
   "environment": "server",
+  "mixins": [
+    "skriptport.mixins.json"
+  ],
   "entrypoints": {
     "preLaunch": [
       "org.skriptport.SkriptPortPreLaunch"
