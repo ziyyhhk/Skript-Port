@@ -11,6 +11,7 @@ base {
 
 repositories {
 	maven { url = 'https://maven.fabricmc.net/' }
+	maven { url = 'https://libraries.minecraft.net/' }
 	mavenCentral()
 }
 
@@ -23,7 +24,7 @@ dependencies {
 
 	// Paper API (compile only; the server provides it at runtime via Cardboard).
 	compileOnly files('libs/paper-api-26.1.2.build.69-stable.jar')
-	compileOnly 'com.mojang:brigadier:1.1.8'
+	compileOnly 'com.mojang:brigadier:1.3.10'
 }
 
 java {
