@@ -26,7 +26,7 @@
     "cardboard": "*",
     "icommon": "*",
     "minecraft": "${minecraft_version_range}",
-    "java": ">=21"
+    "java": ">=25"
   },
   "jars": [
     {
