@@ -3,10 +3,14 @@ package org.skriptport;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.Stream;
 
 /**
  * Runs before Minecraft starts. Installs the bundled Skript plugin jar into the
@@ -26,8 +30,35 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
             Files.createDirectories(pluginsDir);
             installSkript(pluginsDir);
             seedConfig(pluginsDir);
+            logScripts(gameDir, pluginsDir);
         } catch (Exception e) {
             throw new RuntimeException("Skript Port failed to install Skript into " + pluginsDir, e);
+        }
+    }
+
+    private void logScripts(Path gameDir, Path pluginsDir) throws IOException {
+        Path scriptsDir = pluginsDir.resolve("Skript").resolve("scripts");
+        System.out.println("[Skript Port] Server dir: " + gameDir.toAbsolutePath());
+        System.out.println("[Skript Port] Skript scripts dir: " + scriptsDir.toAbsolutePath());
+        if (!Files.isDirectory(scriptsDir)) {
+            System.out.println("[Skript Port] scripts dir does not exist yet (Skript creates it on first enable)");
+            return;
+        }
+        try (Stream<Path> stream = Files.walk(scriptsDir)) {
+            List<Path> files = stream.filter(Files::isRegularFile).toList();
+            if (files.isEmpty()) {
+                System.out.println("[Skript Port] scripts dir is EMPTY - no files at all");
+                return;
+            }
+            for (Path file : files) {
+                String rel = scriptsDir.relativize(file).toString().replace('\\', '/');
+                long size = Files.size(file);
+                boolean loadable = rel.toLowerCase(Locale.ROOT).endsWith(".sk");
+                System.out.println("[Skript Port] " + (loadable ? "LOADABLE" : "IGNORED by Skript") + ": " + rel + " (" + size + " bytes)");
+                if (!loadable && rel.toLowerCase(Locale.ROOT).endsWith(".sk.txt")) {
+                    System.out.println("[Skript Port]   ^ this is " + rel + " - Skript only loads *.sk, rename it (remove the .txt)!");
+                }
+            }
         }
     }
 
