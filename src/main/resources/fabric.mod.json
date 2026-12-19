@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "skriptport",
+  "version": "${version}",
+  "name": "Skript Port",
+  "description": "Skript on Fabric: bundles Cardboard (the Bukkit/Paper API implementation) and the Skript plugin, so you can write Skript scripts on a Fabric server exactly like on Paper. Client players need nothing.",
+  "authors": [
+    "Skript Port contributors"
+  ],
+  "contact": {
+    "sources": "https://github.com/ziyyhhk/Skript-Port"
+  },
+  "license": "GPL-3.0",
+  "environment": "server",
+  "entrypoints": {
+    "preLaunch": [
+      "org.skriptport.SkriptPortPreLaunch"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "cardboard": "*",
+    "icommon": "*",
+    "minecraft": "${minecraft_version_range}",
+    "java": ">=21"
+  },
+  "jars": [
+    {
+      "file": "META-INF/jars/Cardboard-26.1.2.jar"
+    },
+    {
+      "file": "META-INF/jars/iCommon-Fabric-26.1.2.jar"
+    }
+  ]
+}

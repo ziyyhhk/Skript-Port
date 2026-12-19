@@ -1,0 +1,69 @@
+plugins {
+	id 'java'
+}
+
+group = project.maven_group
+version = "${project.mod_version}+mc${project.minecraft_version}"
+
+base {
+	archivesName = project.archives_base_name
+}
+
+repositories {
+	maven { url = 'https://maven.fabricmc.net/' }
+	mavenCentral()
+}
+
+dependencies {
+	// Fabric Loader API only (PreLaunchEntrypoint, FabricLoader).
+	// No Minecraft classes are needed: this mod is a pure server-side bridge.
+	compileOnly "net.fabricmc:fabric-loader:${project.loader_version}"
+}
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(21)
+	}
+	withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+	options.release = 21
+}
+
+jar {
+	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+	// Fabric nested mods (Jar-in-Jar) - loaded by Fabric Loader.
+	into('META-INF/jars') {
+		from('libs/Cardboard-26.1.2.jar')
+		from('libs/iCommon-Fabric-26.1.2.jar')
+	}
+
+	// The unmodified Skript plugin jar, extracted to plugins/ at pre-launch.
+	into('skript') {
+		from("libs/Skript-${project.skript_version}.jar")
+	}
+
+	manifest {
+		attributes(
+			'Implementation-Title': 'Skript Port',
+			'Implementation-Version': project.version
+		)
+	}
+}
+
+processResources {
+	inputs.property 'version', project.version
+	inputs.property 'minecraft_version_range', project.minecraft_version_range
+	inputs.property 'loader_version', project.loader_version
+
+	filesMatching('fabric.mod.json') {
+		expand(
+			version: project.version,
+			minecraft_version_range: project.minecraft_version_range,
+			loader_version: project.loader_version
+		)
+	}
+}
