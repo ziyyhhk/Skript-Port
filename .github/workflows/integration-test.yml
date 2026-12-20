@@ -90,15 +90,29 @@ jobs:
 
           command /sptestgamemode <gamemode>:
               trigger:
+                  if arg-1 is set:
+                      log "SPT-GMSET-OK"
+                  if arg-1 is creative:
+                      log "SPT-GMCREATIVE-OK"
                   log "SPT-GM-OK %{arg-1}%"
 
           command /sptestworld <world>:
               trigger:
+                  if arg-1 is set:
+                      log "SPT-WORLDSET-OK"
                   log "SPT-WORLD-OK %{arg-1}%"
 
           command /sptestuuid <uuid>:
               trigger:
+                  if arg-1 is set:
+                      log "SPT-UUIDSET-OK"
                   log "SPT-UUID-OK %{arg-1}%"
+
+          command /sptesttext <text>:
+              trigger:
+                  if arg-1 is set:
+                      log "SPT-TEXTSET-OK"
+                  log "SPT-TEXT-%{arg-1}%"
           EOF
           # Stray script in the server root: must be auto-imported into Skript/scripts.
           cat > testserver/stray.sk <<'EOF'
@@ -145,6 +159,8 @@ jobs:
             echo "sptestworld world" >&3
             sleep 2
             echo "sptestuuid 123e4567-e89b-12d3-a456-426614174000" >&3
+            sleep 2
+            echo "sptesttext hello" >&3
             sleep 2
             echo "sptesttarget Steve on" >&3
             sleep 2
@@ -252,8 +268,14 @@ jobs:
           check_min "SPT-ALIAS-OK" 3
           check_min "SPT-STRAY-OK" 1
           check_min "SPT-GM-OK" 2
+          check_min "SPT-GMSET-OK" 1
+          check_min "SPT-GMCREATIVE-OK" 1
           check_min "SPT-WORLD-OK" 1
+          check_min "SPT-WORLDSET-OK" 1
           check_min "SPT-UUID-OK" 1
+          check_min "SPT-UUIDSET-OK" 1
+          check_min "SPT-TEXT-hello" 1
+          check_min "SPT-TEXTSET-OK" 1
           reload_count=$(grep -c "Reloading.*test.sk" server.log || true)
           if [ "$reload_count" -ge 2 ]; then
             echo "PASS: script reload ($reload_count)"
