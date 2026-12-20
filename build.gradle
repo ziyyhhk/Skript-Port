@@ -138,7 +138,7 @@ tasks.register('patchCardboardJar') {
 					break
 				case 'org/cardboardpowered/CardboardOptions':
 					// Keep the --plugins option name, change only its default folder.
-					replaceStringInMethod(node, 'createParser', 'Ljoptsimple/OptionParser;', 'plugins', 'Skript', true)
+					replaceStringInMethod(node, 'createParser', '()Ljoptsimple/OptionParser;', 'plugins', 'Skript', true)
 					break
 				case 'org/cardboardpowered/PaperMetrics':
 					replaceStringInMethod(node, 'startMetrics_Cardboard', '()V', 'plugins', 'Skript', false)
