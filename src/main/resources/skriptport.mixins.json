@@ -6,7 +6,8 @@
   "mixins": [
     "ArgumentTypesMixin",
     "CardboardCommandsMixin",
-    "CommandNodeMixin"
+    "CommandNodeMixin",
+    "JavaPluginMixin"
   ],
   "injectors": {
     "defaultRequire": 1

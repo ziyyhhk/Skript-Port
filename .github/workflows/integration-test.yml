@@ -32,6 +32,7 @@ jobs:
 
       - name: Download Fabric server and Fabric API
         run: |
+          # Pre-create the old v1.0.6 layout so the upgrade migration is tested too.
           mkdir -p testserver/mods testserver/plugins/Skript/scripts
           curl -fsSL -o testserver/server.jar "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/1.1.2/server/jar"
           curl -fsSL -o testserver/mods/fabric-api.jar "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.155.5%2B26.1.2/fabric-api-0.155.5%2B26.1.2.jar"
@@ -53,6 +54,11 @@ jobs:
           enable-rcon=false
           motd=SkriptPort integration test
           EOF
+          # Old layout: dummy old Skript jar, config and script in plugins/Skript.
+          printf 'not a real jar\n' > testserver/plugins/Skript-2.17.2.jar
+          cat > testserver/plugins/Skript/config.sk <<'EOF'
+          allow unsafe platforms: true
+          EOF
           cat > testserver/plugins/Skript/scripts/test.sk <<'EOF'
           on load:
               log "SPT-LOAD-OK"
@@ -73,6 +79,11 @@ jobs:
               aliases: /sptestalt
               trigger:
                   log "SPT-ALIAS-OK"
+          EOF
+          # Stray script in the server root: must be auto-imported into Skript/scripts.
+          cat > testserver/stray.sk <<'EOF'
+          on load:
+              log "SPT-STRAY-OK"
           EOF
 
       - name: Run server
@@ -126,9 +137,18 @@ jobs:
           exec 3>&-
           wait $SERVER
           echo "----- filtered server.log -----"
-          grep -E "Skript|SPT-|sptest|sk reload|Reloading|Done \(|ERROR|Exception|Caused by|Finished loading" server.log | tail -n 200 || true
+          grep -E "Skript Port|Skript scripts dir|Skript|SPT-|sptest|sk reload|Reloading|Done \(|ERROR|Exception|Caused by|Finished loading" server.log | tail -n 220 || true
           echo "----- result -----"
           fail=0
+          check_file() {
+            local path="$1" label="$2"
+            if [ -f "$path" ]; then
+              echo "PASS: $label ($path)"
+            else
+              echo "FAIL: $label missing ($path)"
+              fail=1
+            fi
+          }
           check_min() {
             local marker="$1" min="$2" count
             count=$(grep -c "$marker" server.log || true)
@@ -149,6 +169,30 @@ jobs:
               fail=1
             fi
           }
+          if [ -d Skript ]; then
+            echo "PASS: Skript folder exists"
+          else
+            echo "FAIL: Skript folder missing"
+            fail=1
+          fi
+          if [ -d plugins ]; then
+            echo "FAIL: plugins folder still exists after migration"
+            ls -la plugins || true
+            fail=1
+          else
+            echo "PASS: no plugins folder"
+          fi
+          check_file "Skript/Skript-2.17.2.jar" "bundled Skript jar in Skript/"
+          check_file "Skript/config.sk" "migrated config.sk"
+          check_file "Skript/scripts/test.sk" "migrated test.sk"
+          check_file "Skript/scripts/stray.sk" "auto-imported stray.sk"
+          check_file "Skript/.skript-port-old/Skript-2.17.2.jar" "old Skript jar retired"
+          if grep -q "Skript scripts dir: .*Skript/scripts" server.log; then
+            echo "PASS: Skript scripts dir points at Skript/scripts"
+          else
+            echo "FAIL: Skript scripts dir was not Skript/scripts"
+            fail=1
+          fi
           if [ "$scripts_loaded" != "1" ]; then
             echo "FAIL: Skript did not finish loading scripts"
             fail=1
@@ -158,6 +202,7 @@ jobs:
           check_exact "SPT-VAR-OK" 1
           check_min "SPT-PERM-OK" 1
           check_min "SPT-ALIAS-OK" 3
+          check_min "SPT-STRAY-OK" 1
           reload_count=$(grep -c "Reloading.*test.sk" server.log || true)
           if [ "$reload_count" -ge 2 ]; then
             echo "PASS: script reload ($reload_count)"
@@ -165,7 +210,7 @@ jobs:
             echo "FAIL: expected at least 2 script reloads, saw $reload_count"
             fail=1
           fi
-          for bad in "Unknown command" "Unexpected exception" "NullPointerException" "NoSuchMethodException" "IllegalAccessException" "ScriptCommandRegistrar" "Unhandled exception"; do
+          for bad in "Unknown command" "Unexpected exception" "NullPointerException" "NoSuchMethodException" "IllegalAccessException" "ScriptCommandRegistrar" "Unhandled exception" "Mixin apply failed" "InjectionError"; do
             if grep -q "$bad" server.log; then
               echo "FAIL: found '$bad' in server.log"
               grep -n "$bad" server.log | head -n 20 || true
@@ -185,6 +230,7 @@ jobs:
           name: server-log
           path: |
             testserver/server.log
-            testserver/plugins/Skript/config.sk
-            testserver/plugins/Skript/scripts/test.sk
+            testserver/Skript/config.sk
+            testserver/Skript/scripts/test.sk
+            testserver/Skript/scripts/stray.sk
           if-no-files-found: warn

@@ -3,7 +3,7 @@
   "id": "skriptport",
   "version": "${version}",
   "name": "Skript Port",
-  "description": "Skript on Fabric: bundles Cardboard (the Bukkit/Paper API implementation) and the Skript plugin, so you can write Skript scripts on a Fabric server exactly like on Paper. Client players need nothing.",
+  "description": "Skript on Fabric: bundles Cardboard (the Bukkit/Paper API implementation) and the Skript plugin, so you can write Skript scripts on a Fabric server exactly like on Paper. Everything lives in the Skript folder. Client players need nothing.",
   "authors": [
     "Skript Port contributors"
   ],

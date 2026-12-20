@@ -5,74 +5,160 @@ import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
 
 /**
  * Runs before Minecraft starts. Installs the bundled Skript plugin jar into the
- * plugins folder so Cardboard's plugin loader picks it up during server startup,
- * and makes sure scripts the owner uploaded are where Skript looks for them.
+ * Skript folder so Cardboard's plugin loader picks it up during server startup,
+ * migrates the old plugins/Skript layout, and makes sure scripts the owner
+ * uploaded are where Skript looks for them.
  */
 public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
 
     private static final String EMBEDDED_SKRIPT = "/skript/Skript-2.17.2.jar";
     private static final String SKRIPT_FILE_NAME = "Skript-2.17.2.jar";
     private static final String OLD_JARS_DIR = ".skript-port-old";
+    private static final String SKRIPT_FOLDER = "Skript";
 
     @Override
     public void onPreLaunch() {
         Path gameDir = FabricLoader.getInstance().getGameDir().toAbsolutePath().normalize();
-        Path pluginsDir = gameDir.resolve("plugins");
+        Path skriptDir = gameDir.resolve(SKRIPT_FOLDER);
 
         try {
-            Files.createDirectories(pluginsDir);
-            retireOldSkriptJars(pluginsDir);
-            installSkript(pluginsDir);
-            seedConfig(pluginsDir);
-            cleanupDefaultScript(pluginsDir);
-            importStrayScripts(gameDir, pluginsDir);
-            logScripts(gameDir, pluginsDir);
+            Files.createDirectories(skriptDir);
+            migrateLegacyPlugins(gameDir, skriptDir);
+            retireOldSkriptJars(skriptDir);
+            installSkript(skriptDir);
+            seedConfig(skriptDir);
+            cleanupDefaultScript(skriptDir);
+            importStrayScripts(gameDir, skriptDir);
+            logScripts(gameDir, skriptDir);
         } catch (Exception e) {
-            throw new RuntimeException("Skript Port failed to install Skript into " + pluginsDir, e);
+            throw new RuntimeException("Skript Port failed to prepare " + skriptDir, e);
         }
     }
 
     /**
-     * Two Skript versions in plugins/ would load twice and explode. Move any
-     * other Skript-*.jar into plugins/.skript-port-old (never deleted).
+     * Older releases stored everything in plugins/ (plugins/Skript-*.jar and
+     * plugins/Skript/...). Move those into the Skript folder and remove the old
+     * plugins folder when it ends up empty.
      */
-    private void retireOldSkriptJars(Path pluginsDir) throws IOException {
-        try (Stream<Path> stream = Files.list(pluginsDir)) {
+    private void migrateLegacyPlugins(Path gameDir, Path skriptDir) throws IOException {
+        Path legacyPlugins = gameDir.resolve("plugins");
+        if (!Files.isDirectory(legacyPlugins)) {
+            return;
+        }
+        try (Stream<Path> stream = Files.list(legacyPlugins)) {
+            for (Path entry : stream.toList()) {
+                String name = entry.getFileName().toString();
+                if (name.equals(SKRIPT_FOLDER) && Files.isDirectory(entry)) {
+                    mergeDirectory(entry, skriptDir);
+                } else if (name.startsWith("Skript-") && name.endsWith(".jar")) {
+                    Path oldDir = skriptDir.resolve(OLD_JARS_DIR);
+                    Files.createDirectories(oldDir);
+                    Files.move(entry, oldDir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+                    System.out.println("[Skript Port] Moved old " + name + " to " + SKRIPT_FOLDER + "/" + OLD_JARS_DIR + "/");
+                } else {
+                    moveEntry(entry, skriptDir.resolve(name));
+                }
+            }
+        }
+        try (Stream<Path> remaining = Files.list(legacyPlugins)) {
+            if (remaining.findAny().isEmpty()) {
+                Files.delete(legacyPlugins);
+                System.out.println("[Skript Port] Migrated plugins/ into " + SKRIPT_FOLDER + "/ and removed the old plugins folder");
+            } else {
+                System.out.println("[Skript Port] Left plugins/ in place because some files could not be migrated");
+            }
+        } catch (DirectoryNotEmptyException ignored) {
+            System.out.println("[Skript Port] Left plugins/ in place because some files could not be migrated");
+        }
+    }
+
+    private void mergeDirectory(Path sourceDir, Path targetDir) throws IOException {
+        Files.createDirectories(targetDir);
+        try (Stream<Path> stream = Files.list(sourceDir)) {
+            for (Path child : stream.toList()) {
+                String name = child.getFileName().toString();
+                Path target = targetDir.resolve(name);
+                if (Files.isDirectory(child)) {
+                    mergeDirectory(child, target);
+                } else if (!Files.exists(target)) {
+                    Files.createDirectories(target.getParent());
+                    Files.move(child, target);
+                } else {
+                    System.out.println("[Skript Port] Kept existing " + target + " during migration");
+                }
+            }
+        }
+        try (Stream<Path> remaining = Files.list(sourceDir)) {
+            if (remaining.findAny().isEmpty()) {
+                Files.delete(sourceDir);
+            }
+        } catch (DirectoryNotEmptyException ignored) {
+        }
+    }
+
+    private void moveEntry(Path source, Path target) throws IOException {
+        if (Files.isDirectory(source) && Files.isDirectory(target)) {
+            mergeDirectory(source, target);
+            return;
+        }
+        if (!Files.exists(target)) {
+            Files.createDirectories(target.getParent());
+            Files.move(source, target);
+        } else if (Files.isDirectory(source)) {
+            mergeDirectory(source, target);
+        } else {
+            System.out.println("[Skript Port] Left " + source + " in plugins/ because " + target + " already exists");
+        }
+    }
+
+    /**
+     * Two Skript versions in Skript/ would load twice and explode. Move any
+     * other Skript-*.jar into Skript/.skript-port-old (never deleted).
+     */
+    private void retireOldSkriptJars(Path skriptDir) throws IOException {
+        try (Stream<Path> stream = Files.list(skriptDir)) {
             for (Path file : stream.toList()) {
                 String name = file.getFileName().toString();
                 if (name.startsWith("Skript-") && name.endsWith(".jar") && !name.equals(SKRIPT_FILE_NAME)) {
-                    Path oldDir = pluginsDir.resolve(OLD_JARS_DIR);
+                    Path oldDir = skriptDir.resolve(OLD_JARS_DIR);
                     Files.createDirectories(oldDir);
                     Files.move(file, oldDir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
-                    System.out.println("[Skript Port] Moved old " + name + " to plugins/" + OLD_JARS_DIR + "/");
+                    System.out.println("[Skript Port] Moved old " + name + " to " + SKRIPT_FOLDER + "/" + OLD_JARS_DIR + "/");
                 }
             }
         }
     }
 
-    private void installSkript(Path pluginsDir) throws Exception {
-        Path target = pluginsDir.resolve(SKRIPT_FILE_NAME);
-        if (Files.exists(target)) {
-            return;
-        }
+    /**
+     * Installs (or updates) the embedded Skript jar in Skript/. Existing
+     * installs get the current jar so fixes in the bundled Skript patch apply.
+     */
+    private void installSkript(Path skriptDir) throws Exception {
+        Path target = skriptDir.resolve(SKRIPT_FILE_NAME);
         try (InputStream in = SkriptPortPreLaunch.class.getResourceAsStream(EMBEDDED_SKRIPT)) {
             if (in == null) {
                 throw new IllegalStateException("Embedded Skript jar missing from mod: " + EMBEDDED_SKRIPT);
             }
-            Path tmp = pluginsDir.resolve(SKRIPT_FILE_NAME + ".tmp");
-            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+            byte[] embedded = in.readAllBytes();
+            if (Files.isRegularFile(target) && Arrays.equals(Files.readAllBytes(target), embedded)) {
+                return;
+            }
+            Path tmp = skriptDir.resolve(SKRIPT_FILE_NAME + ".tmp");
+            Files.write(tmp, embedded);
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("[Skript Port] Installed " + SKRIPT_FILE_NAME + " into " + skriptDir);
         }
-        System.out.println("[Skript Port] Installed " + SKRIPT_FILE_NAME + " into " + pluginsDir);
     }
 
     /**
@@ -80,8 +166,7 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
      * Paper/Spigot. Cardboard is one of those, so pre-seed the config with the
      * platform override on first run. An existing config is never touched.
      */
-    private void seedConfig(Path pluginsDir) throws Exception {
-        Path skriptDir = pluginsDir.resolve("Skript");
+    private void seedConfig(Path skriptDir) throws Exception {
         Path config = skriptDir.resolve("config.sk");
         if (Files.exists(config)) {
             return;
@@ -96,8 +181,8 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
      * v1.0.4 installed an sp-drop-lock.sk reference script; remove it again if
      * it is still the untouched file we generated.
      */
-    private void cleanupDefaultScript(Path pluginsDir) throws IOException {
-        Path file = pluginsDir.resolve("Skript").resolve("scripts").resolve("sp-drop-lock.sk");
+    private void cleanupDefaultScript(Path skriptDir) throws IOException {
+        Path file = skriptDir.resolve("scripts").resolve("sp-drop-lock.sk");
         if (!Files.exists(file)) {
             return;
         }
@@ -110,12 +195,11 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
 
     /**
      * Finds script files that were uploaded somewhere else and puts them into
-     * plugins/Skript/scripts, where Skript actually loads them from. Also
-     * renames aa.sk.txt style files, which Skript silently ignores.
+     * Skript/scripts, where Skript actually loads them from. Also renames
+     * aa.sk.txt style files, which Skript silently ignores.
      */
-    private void importStrayScripts(Path gameDir, Path pluginsDir) throws IOException {
-        Path scriptsDir = pluginsDir.resolve("Skript").resolve("scripts");
-        Path skriptDir = pluginsDir.resolve("Skript");
+    private void importStrayScripts(Path gameDir, Path skriptDir) throws IOException {
+        Path scriptsDir = skriptDir.resolve("scripts");
         Files.createDirectories(scriptsDir);
 
         // 1) Fix ".sk.txt" files already inside the scripts folder.
@@ -140,11 +224,11 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
                 if (file.startsWith(scriptsDir)) {
                     continue;
                 }
-                if (isInsideHeavyDir(gameDir, file)) {
+                // Never import Skript's own config.sk / features.sk / backups.
+                if (file.startsWith(skriptDir)) {
                     continue;
                 }
-                // Never import Skript's own config.sk / config backups.
-                if (file.getParent() != null && file.getParent().equals(skriptDir)) {
+                if (isInsideHeavyDir(gameDir, file)) {
                     continue;
                 }
                 String name = file.getFileName().toString();
@@ -160,7 +244,7 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
                     continue;
                 }
                 Files.copy(file, target);
-                System.out.println("[Skript Port] Imported " + gameDir.relativize(file) + " -> scripts/" + name);
+                System.out.println("[Skript Port] Imported " + gameDir.relativize(file) + " -> " + SKRIPT_FOLDER + "/scripts/" + name);
             }
         }
     }
@@ -177,8 +261,8 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
         return false;
     }
 
-    private void logScripts(Path gameDir, Path pluginsDir) throws IOException {
-        Path scriptsDir = pluginsDir.resolve("Skript").resolve("scripts");
+    private void logScripts(Path gameDir, Path skriptDir) throws IOException {
+        Path scriptsDir = skriptDir.resolve("scripts");
         System.out.println("[Skript Port] Server dir: " + gameDir);
         System.out.println("[Skript Port] Skript scripts dir: " + scriptsDir);
         try (Stream<Path> stream = Files.walk(scriptsDir)) {

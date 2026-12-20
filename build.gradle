@@ -1,16 +1,22 @@
 import org.objectweb.asm.ClassReader
-import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.ClassWriter
-import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.tree.AbstractInsnNode
+import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.FrameNode
+import org.objectweb.asm.tree.LabelNode
+import org.objectweb.asm.tree.LdcInsnNode
+import org.objectweb.asm.tree.LineNumberNode
+import org.objectweb.asm.tree.MethodInsnNode
 
 buildscript {
 	repositories {
 		mavenCentral()
 	}
 	dependencies {
-		// Build-time bytecode patch for the bundled Cardboard jar (Java 25 class files).
+		// Build-time bytecode patching of the bundled Cardboard jar (Java 25 class files).
 		classpath 'org.ow2.asm:asm:9.11.1'
+		classpath 'org.ow2.asm:asm-tree:9.11.1'
 	}
 }
 
@@ -59,42 +65,122 @@ tasks.withType(JavaCompile).configureEach {
 
 def patchedCardboardJar = layout.buildDirectory.file('patched/Cardboard-26.1.2.jar')
 
-// Skript's ScriptCommandRegistrar looks up CraftServer#syncCommands with a public
-// MethodHandles.Lookup. Cardboard declares it private, so make it public in the
-// bundled Cardboard jar. (Fabric access wideners are only applied to Minecraft
-// game classes, not to org.bukkit.craftbukkit.*, so this is the reliable place.)
+// Patches applied to the bundled Cardboard jar at build time:
+// 1. Skript's ScriptCommandRegistrar looks up CraftServer#syncCommands with a public
+//    MethodHandles.Lookup. Cardboard declares it private, so make it public. (Fabric
+//    access wideners are only applied to Minecraft game classes, not org.bukkit.craftbukkit.*.)
+// 2. Cardboard loads Bukkit plugins from plugins/ and creates that folder on startup.
+//    Point its plugin directory at Skript/ instead, so the mod has one visible folder
+//    (Skript/) holding the bundled engine jar and all Skript data.
 tasks.register('patchCardboardJar') {
 	def inputJar = file('libs/Cardboard-26.1.2.jar')
 	def outputJar = patchedCardboardJar.get().asFile
 	inputs.file(inputJar)
 	outputs.file(outputJar)
 	doLast {
-		def patchCraftServer = { byte[] bytes ->
-			def reader = new ClassReader(bytes)
-			def writer = new ClassWriter(reader, 0)
-			reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
-				@Override
-				MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
-					if (name == 'syncCommands' && descriptor == '()V') {
-						access = (access & ~Opcodes.ACC_PRIVATE & ~Opcodes.ACC_PROTECTED & ~Opcodes.ACC_PUBLIC) | Opcodes.ACC_PUBLIC
-					}
-					return super.visitMethod(access, name, descriptor, signature, exceptions)
-				}
-			}, 0)
+		def parseClass = { byte[] bytes ->
+			def node = new ClassNode()
+			new ClassReader(bytes).accept(node, 0)
+			return node
+		}
+		def writeClass = { ClassNode node ->
+			def writer = new ClassWriter(0)
+			node.accept(writer)
 			return writer.toByteArray()
 		}
+		def replaceStringInMethod = { ClassNode node, String methodName, String methodDesc, String from, String to, boolean onlyNewFileArg ->
+			def methods = node.methods.findAll { m -> m.name == methodName && (methodDesc == null || m.desc == methodDesc) }
+			if (methods.size() != 1) {
+				throw new GradleException("Expected 1 method ${methodName}${methodDesc ?: ''} in ${node.name}, found ${methods.size()}")
+			}
+			def insns = methods[0].instructions.toArray()
+			int count = 0
+			for (int i = 0; i < insns.length; i++) {
+				if (!(insns[i] instanceof LdcInsnNode) || insns[i].cst != from) {
+					continue
+				}
+				if (onlyNewFileArg) {
+					AbstractInsnNode next = null
+					for (int j = i + 1; j < insns.length; j++) {
+						def candidate = insns[j]
+						if (candidate instanceof LabelNode || candidate instanceof LineNumberNode || candidate instanceof FrameNode) {
+							continue
+						}
+						next = candidate
+						break
+					}
+					if (!(next instanceof MethodInsnNode) || next.owner != 'java/io/File' || next.name != '<init>' || next.desc != '(Ljava/lang/String;)V') {
+						continue
+					}
+				}
+				insns[i].cst = to
+				count++
+			}
+			if (count == 0) {
+				throw new GradleException("No '${from}' literals patched in ${node.name}.${methodName}")
+			}
+		}
+		def patchCraftServer = { byte[] bytes ->
+			def node = parseClass(bytes)
+			def sync = node.methods.findAll { it.name == 'syncCommands' && it.desc == '()V' }
+			if (sync.size() != 1) {
+				throw new GradleException("Expected CraftServer.syncCommands() in ${node.name}")
+			}
+			sync[0].access = (sync[0].access & ~Opcodes.ACC_PRIVATE & ~Opcodes.ACC_PROTECTED & ~Opcodes.ACC_PUBLIC) | Opcodes.ACC_PUBLIC
+			replaceStringInMethod(node, 'getPluginsFolder', '()Ljava/io/File;', 'plugins', 'Skript', false)
+			return writeClass(node)
+		}
+		def patchCardboardClass = { byte[] bytes ->
+			def node = parseClass(bytes)
+			switch (node.name) {
+				case 'org/cardboardpowered/CardboardMod':
+					replaceStringInMethod(node, 'onInitialize', '()V', 'plugins', 'Skript', false)
+					break
+				case 'org/cardboardpowered/CardboardOptions':
+					// Keep the --plugins option name, change only its default folder.
+					replaceStringInMethod(node, 'createParser', 'Ljoptsimple/OptionParser;', 'plugins', 'Skript', true)
+					break
+				case 'org/cardboardpowered/PaperMetrics':
+					replaceStringInMethod(node, 'startMetrics_Cardboard', '()V', 'plugins', 'Skript', false)
+					break
+				case 'org/cardboardpowered/mixin/CardboardMixinPlugin':
+					replaceStringInMethod(node, 'onLoad', '(Ljava/lang/String;)V', 'plugins', 'Skript', false)
+					break
+				case 'org/cardboardpowered/mixin/client/IntegratedServerMixin':
+					replaceStringInMethod(node, 'cardboard$bootBukkit', null, 'plugins', 'Skript', false)
+					break
+				case 'org/cardboardpowered/mixin/server/dedicated/DedicatedServerMixin':
+					replaceStringInMethod(node, 'init', null, 'plugins', 'Skript', false)
+					break
+				default:
+					throw new GradleException("Unexpected class asked to patch: ${node.name}")
+			}
+			return writeClass(node)
+		}
+		def cardboardFolders = [
+			'org/cardboardpowered/CardboardMod.class',
+			'org/cardboardpowered/CardboardOptions.class',
+			'org/cardboardpowered/PaperMetrics.class',
+			'org/cardboardpowered/mixin/CardboardMixinPlugin.class',
+			'org/cardboardpowered/mixin/client/IntegratedServerMixin.class',
+			'org/cardboardpowered/mixin/server/dedicated/DedicatedServerMixin.class'
+		] as Set
 
 		outputJar.parentFile.mkdirs()
 		def zin = new java.util.zip.ZipInputStream(new java.io.FileInputStream(inputJar))
 		def zout = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(outputJar))
-		boolean patched = false
+		boolean patchedCraftServer = false
+		def patchedCardboard = new HashSet<String>()
 		try {
 			def entry
 			while ((entry = zin.nextEntry) != null) {
 				byte[] bytes = zin.readAllBytes()
 				if (entry.name == 'org/bukkit/craftbukkit/CraftServer.class') {
 					bytes = patchCraftServer(bytes)
-					patched = true
+					patchedCraftServer = true
+				} else if (cardboardFolders.contains(entry.name)) {
+					bytes = patchCardboardClass(bytes)
+					patchedCardboard.add(entry.name)
 				}
 				def outEntry = new java.util.zip.ZipEntry(entry.name)
 				if (entry.time != -1L) {
@@ -109,8 +195,12 @@ tasks.register('patchCardboardJar') {
 			zout.close()
 			zin.close()
 		}
-		if (!patched) {
+		if (!patchedCraftServer) {
 			throw new GradleException("CraftServer.class not found in ${inputJar}")
+		}
+		if (patchedCardboard.size() != cardboardFolders.size()) {
+			def missing = cardboardFolders.findAll { !patchedCardboard.contains(it) }
+			throw new GradleException("Cardboard classes not patched: ${missing}")
 		}
 	}
 }
@@ -125,7 +215,7 @@ jar {
 		from('libs/iCommon-Fabric-26.1.2.jar')
 	}
 
-	// The unmodified Skript plugin jar, extracted to plugins/ at pre-launch.
+	// The Skript plugin jar, extracted to Skript/ at pre-launch.
 	into('skript') {
 		from("libs/Skript-${project.skript_version}.jar")
 	}
