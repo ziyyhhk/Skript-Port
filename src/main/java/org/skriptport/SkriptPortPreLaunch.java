@@ -31,6 +31,7 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
             Files.createDirectories(pluginsDir);
             installSkript(pluginsDir);
             seedConfig(pluginsDir);
+            installDefaultScript(pluginsDir);
             importStrayScripts(gameDir, pluginsDir);
             logScripts(gameDir, pluginsDir);
         } catch (Exception e) {
@@ -71,6 +72,36 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
         Files.writeString(config,
                 "# Created by Skript Port\n" +
                 "allow unsafe platforms: true\n");
+    }
+
+    /**
+     * Installs a minimal, known-good drop-lock script on first run. It gives
+     * the owner a guaranteed-correct reference for /sp-drop and an "on drop"
+     * event test that does not depend on any custom script.
+     */
+    private void installDefaultScript(Path pluginsDir) throws Exception {
+        Path scriptsDir = pluginsDir.resolve("Skript").resolve("scripts");
+        Path file = scriptsDir.resolve("sp-drop-lock.sk");
+        if (Files.exists(file)) {
+            return;
+        }
+        Files.createDirectories(scriptsDir);
+        Files.writeString(file,
+                "# Installed by Skript Port\n" +
+                "# /sp-drop toggles whether players can drop items\n" +
+                "\n" +
+                "command /sp-drop:\n" +
+                "    trigger:\n" +
+                "        if {sp::drop-locked} is true:\n" +
+                "            set {sp::drop-locked} to false\n" +
+                "            send \"&aDropping enabled\" to sender\n" +
+                "        else:\n" +
+                "            set {sp::drop-locked} to true\n" +
+                "            send \"&cDropping disabled\" to sender\n" +
+                "\n" +
+                "on drop:\n" +
+                "    if {sp::drop-locked} is true:\n" +
+                "        cancel event\n");
     }
 
     /**
