@@ -82,11 +82,11 @@ jobs:
 
           command /sptesttarget <player> <text>:
               trigger:
-                  log "SPT-TARGET-OK %{arg-1}% %{arg-2}%"
+                  log "SPT-TARGET-OK %arg-1% %arg-2%"
 
           command /sptestentity <entity>:
               trigger:
-                  log "SPT-ENTITY-OK %{arg-1}%"
+                  log "SPT-ENTITY-OK %arg-1%"
 
           command /sptestgamemode <gamemode>:
               trigger:
@@ -94,25 +94,25 @@ jobs:
                       log "SPT-GMSET-OK"
                   if arg-1 is creative:
                       log "SPT-GMCREATIVE-OK"
-                  log "SPT-GM-OK %{arg-1}%"
+                  log "SPT-GM-OK %arg-1%"
 
           command /sptestworld <world>:
               trigger:
                   if arg-1 is set:
                       log "SPT-WORLDSET-OK"
-                  log "SPT-WORLD-OK %{arg-1}%"
+                  log "SPT-WORLD-OK %arg-1%"
 
           command /sptestuuid <uuid>:
               trigger:
                   if arg-1 is set:
                       log "SPT-UUIDSET-OK"
-                  log "SPT-UUID-OK %{arg-1}%"
+                  log "SPT-UUID-OK %arg-1%"
 
           command /sptesttext <text>:
               trigger:
                   if arg-1 is set:
                       log "SPT-TEXTSET-OK"
-                  log "SPT-TEXT-%{arg-1}%"
+                  log "SPT-TEXT-%arg-1%"
           EOF
           # Stray script in the server root: must be auto-imported into Skript/scripts.
           cat > testserver/stray.sk <<'EOF'
