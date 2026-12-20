@@ -38,6 +38,7 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
             retireOldSkriptJars(skriptDir);
             installSkript(skriptDir);
             seedConfig(skriptDir);
+            ensureDatabaseConfig(skriptDir);
             cleanupDefaultScript(skriptDir);
             importStrayScripts(gameDir, skriptDir);
             logScripts(gameDir, skriptDir);
@@ -174,7 +175,59 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
         Files.createDirectories(skriptDir);
         Files.writeString(config,
                 "# Created by Skript Port\n" +
-                "allow unsafe platforms: true\n");
+                "allow unsafe platforms: true\n" +
+                "\n" +
+                databaseSection());
+    }
+
+    private static String databaseSection() {
+        return "databases:\n" +
+                "\tdefault:\n" +
+                "\t\ttype: CSV\n" +
+                "\t\tpattern: .*\n" +
+                "\t\tfile: ./Skript/variables.csv\n" +
+                "\t\tbackup interval: 2 hours\n" +
+                "\t\tbackups to keep: -1\n";
+    }
+
+    /**
+     * Skript's default config stores variables in ./plugins/Skript/variables.csv.
+     * Migrated configs either still point there or have no databases section at
+     * all (Skript would then add its default plugins path). Point every database
+     * file at ./Skript/ and add a databases section when one is missing.
+     */
+    private void ensureDatabaseConfig(Path skriptDir) throws IOException {
+        Path config = skriptDir.resolve("config.sk");
+        if (!Files.isRegularFile(config)) {
+            return;
+        }
+        List<String> lines = Files.readAllLines(config);
+        boolean changed = false;
+        boolean hasDatabases = false;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            String trimmed = line.trim();
+            if (line.startsWith("databases:")) {
+                hasDatabases = true;
+            }
+            if (!trimmed.startsWith("file:") || !line.contains("plugins")) {
+                continue;
+            }
+            String updated = line.replace("plugins/Skript/", "Skript/").replace("plugins\\Skript\\", "Skript\\");
+            if (!updated.equals(line)) {
+                lines.set(i, updated);
+                changed = true;
+            }
+        }
+        if (!hasDatabases) {
+            lines.add("");
+            lines.addAll(Arrays.asList(databaseSection().split("\n")));
+            changed = true;
+        }
+        if (changed) {
+            Files.write(config, lines);
+            System.out.println("[Skript Port] Updated variable database settings in " + config);
+        }
     }
 
     /**

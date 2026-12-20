@@ -187,6 +187,20 @@ jobs:
           check_file "Skript/scripts/test.sk" "migrated test.sk"
           check_file "Skript/scripts/stray.sk" "auto-imported stray.sk"
           check_file "Skript/.skript-port-old/Skript-2.17.2.jar" "old Skript jar retired"
+          check_file "Skript/variables.csv" "variables.csv saved in Skript/"
+          if grep -q "sptest::ran" Skript/variables.csv; then
+            echo "PASS: variable persisted to Skript/variables.csv"
+          else
+            echo "FAIL: sptest::ran not found in Skript/variables.csv"
+            fail=1
+          fi
+          if grep -q "file: ./plugins" Skript/config.sk; then
+            echo "FAIL: config.sk still points variables at plugins/"
+            grep -n "file:" Skript/config.sk || true
+            fail=1
+          else
+            echo "PASS: config.sk variables path updated"
+          fi
           if grep -q "Skript scripts dir: .*Skript/scripts" server.log; then
             echo "PASS: Skript scripts dir points at Skript/scripts"
           else
@@ -210,7 +224,7 @@ jobs:
             echo "FAIL: expected at least 2 script reloads, saw $reload_count"
             fail=1
           fi
-          for bad in "Unknown command" "Unexpected exception" "NullPointerException" "NoSuchMethodException" "IllegalAccessException" "ScriptCommandRegistrar" "Unhandled exception" "Mixin apply failed" "InjectionError"; do
+          for bad in "Unknown command" "Unexpected exception" "NullPointerException" "NoSuchMethodException" "IllegalAccessException" "ScriptCommandRegistrar" "Unhandled exception" "Mixin apply failed" "InjectionError" "Skript variable load error" "Cannot create the database file" "Unable to load (all) variables"; do
             if grep -q "$bad" server.log; then
               echo "FAIL: found '$bad' in server.log"
               grep -n "$bad" server.log | head -n 20 || true
