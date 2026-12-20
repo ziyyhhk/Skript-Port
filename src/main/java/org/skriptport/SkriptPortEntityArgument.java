@@ -2,11 +2,13 @@ package org.skriptport;
 
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import io.papermc.paper.command.brigadier.argument.resolvers.selector.EntitySelectorArgumentResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
@@ -24,7 +26,7 @@ import java.util.concurrent.CompletableFuture;
  * The Brigadier entity argument Paper normally provides, backed by Bukkit
  * lookups (player name, UUID, or a simple @a/@p/@r/@s/@e selector).
  */
-public final class SkriptPortEntityArgument implements ArgumentType<EntitySelectorArgumentResolver> {
+public final class SkriptPortEntityArgument implements CustomArgumentType<EntitySelectorArgumentResolver, String> {
 
     @Override
     public EntitySelectorArgumentResolver parse(StringReader reader) throws CommandSyntaxException {
@@ -33,6 +35,11 @@ public final class SkriptPortEntityArgument implements ArgumentType<EntitySelect
             throw SkriptPortSelectors.notFound(token);
         }
         return source -> resolveEntities(token, source);
+    }
+
+    @Override
+    public ArgumentType<String> getNativeType() {
+        return StringArgumentType.word();
     }
 
     @Override

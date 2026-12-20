@@ -2,10 +2,12 @@ package org.skriptport;
 
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 
@@ -14,7 +16,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /** The Brigadier world argument Paper normally provides (world name or UUID). */
-public final class SkriptPortWorldArgument implements ArgumentType<World> {
+public final class SkriptPortWorldArgument implements CustomArgumentType<World, String> {
 
     @Override
     public World parse(StringReader reader) throws CommandSyntaxException {
@@ -38,6 +40,11 @@ public final class SkriptPortWorldArgument implements ArgumentType<World> {
             throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherParseException().create(token);
         }
         return world;
+    }
+
+    @Override
+    public ArgumentType<String> getNativeType() {
+        return StringArgumentType.string();
     }
 
     @Override

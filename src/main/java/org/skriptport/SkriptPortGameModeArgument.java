@@ -2,17 +2,19 @@ package org.skriptport;
 
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import org.bukkit.GameMode;
 
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
 /** The Brigadier gamemode argument Paper normally provides ({@code survival}, {@code creative}, also {@code s/c/a/sp} and {@code 0-3}). */
-public final class SkriptPortGameModeArgument implements ArgumentType<GameMode> {
+public final class SkriptPortGameModeArgument implements CustomArgumentType<GameMode, String> {
 
     @Override
     public GameMode parse(StringReader reader) throws CommandSyntaxException {
@@ -22,6 +24,11 @@ public final class SkriptPortGameModeArgument implements ArgumentType<GameMode> 
             throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherParseException().create(token);
         }
         return mode;
+    }
+
+    @Override
+    public ArgumentType<String> getNativeType() {
+        return StringArgumentType.word();
     }
 
     @Override

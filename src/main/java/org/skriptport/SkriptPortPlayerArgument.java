@@ -2,11 +2,13 @@ package org.skriptport;
 
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import io.papermc.paper.command.brigadier.argument.resolvers.selector.PlayerSelectorArgumentResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Entity;
@@ -23,7 +25,7 @@ import java.util.concurrent.CompletableFuture;
  * VanillaArgumentProvider, so Paper's version throws; this parses a player
  * name or simple selector (@a/@p/@r/@s/@e) and resolves it via Bukkit.
  */
-public final class SkriptPortPlayerArgument implements ArgumentType<PlayerSelectorArgumentResolver> {
+public final class SkriptPortPlayerArgument implements CustomArgumentType<PlayerSelectorArgumentResolver, String> {
 
     @Override
     public PlayerSelectorArgumentResolver parse(StringReader reader) throws CommandSyntaxException {
@@ -32,6 +34,12 @@ public final class SkriptPortPlayerArgument implements ArgumentType<PlayerSelect
             throw SkriptPortSelectors.notFound(token);
         }
         return source -> resolvePlayers(token, source);
+    }
+
+    @Override
+    public ArgumentType<String> getNativeType() {
+        // The client only needs a known Brigadier type; parsing stays server-side.
+        return StringArgumentType.word();
     }
 
     @Override
