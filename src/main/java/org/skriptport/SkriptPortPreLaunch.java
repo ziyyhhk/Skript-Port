@@ -19,8 +19,9 @@ import java.util.stream.Stream;
  */
 public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
 
-    private static final String EMBEDDED_SKRIPT = "/skript/Skript-2.15.3.jar";
-    private static final String SKRIPT_FILE_NAME = "Skript-2.15.3.jar";
+    private static final String EMBEDDED_SKRIPT = "/skript/Skript-2.17.2.jar";
+    private static final String SKRIPT_FILE_NAME = "Skript-2.17.2.jar";
+    private static final String OLD_JARS_DIR = ".skript-port-old";
 
     @Override
     public void onPreLaunch() {
@@ -29,9 +30,10 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
 
         try {
             Files.createDirectories(pluginsDir);
+            retireOldSkriptJars(pluginsDir);
             installSkript(pluginsDir);
             seedConfig(pluginsDir);
-            installDefaultScript(pluginsDir);
+            cleanupDefaultScript(pluginsDir);
             importStrayScripts(gameDir, pluginsDir);
             logScripts(gameDir, pluginsDir);
         } catch (Exception e) {
@@ -39,13 +41,29 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
         }
     }
 
+    /**
+     * Two Skript versions in plugins/ would load twice and explode. Move any
+     * other Skript-*.jar into plugins/.skript-port-old (never deleted).
+     */
+    private void retireOldSkriptJars(Path pluginsDir) throws IOException {
+        try (Stream<Path> stream = Files.list(pluginsDir)) {
+            for (Path file : stream.toList()) {
+                String name = file.getFileName().toString();
+                if (name.startsWith("Skript-") && name.endsWith(".jar") && !name.equals(SKRIPT_FILE_NAME)) {
+                    Path oldDir = pluginsDir.resolve(OLD_JARS_DIR);
+                    Files.createDirectories(oldDir);
+                    Files.move(file, oldDir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+                    System.out.println("[Skript Port] Moved old " + name + " to plugins/" + OLD_JARS_DIR + "/");
+                }
+            }
+        }
+    }
+
     private void installSkript(Path pluginsDir) throws Exception {
         Path target = pluginsDir.resolve(SKRIPT_FILE_NAME);
         if (Files.exists(target)) {
-            // Never overwrite: the server owner may have updated or patched Skript.
             return;
         }
-
         try (InputStream in = SkriptPortPreLaunch.class.getResourceAsStream(EMBEDDED_SKRIPT)) {
             if (in == null) {
                 throw new IllegalStateException("Embedded Skript jar missing from mod: " + EMBEDDED_SKRIPT);
@@ -75,33 +93,19 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
     }
 
     /**
-     * Installs a minimal, known-good drop-lock script on first run. It gives
-     * the owner a guaranteed-correct reference for /sp-drop and an "on drop"
-     * event test that does not depend on any custom script.
+     * v1.0.4 installed an sp-drop-lock.sk reference script; remove it again if
+     * it is still the untouched file we generated.
      */
-    private void installDefaultScript(Path pluginsDir) throws Exception {
-        Path scriptsDir = pluginsDir.resolve("Skript").resolve("scripts");
-        Path file = scriptsDir.resolve("sp-drop-lock.sk");
-        if (Files.exists(file)) {
+    private void cleanupDefaultScript(Path pluginsDir) throws IOException {
+        Path file = pluginsDir.resolve("Skript").resolve("scripts").resolve("sp-drop-lock.sk");
+        if (!Files.exists(file)) {
             return;
         }
-        Files.createDirectories(scriptsDir);
-        Files.writeString(file,
-                "# Installed by Skript Port\n" +
-                "# /sp-drop toggles whether players can drop items\n" +
-                "\n" +
-                "command /sp-drop:\n" +
-                "    trigger:\n" +
-                "        if {sp::drop-locked} is true:\n" +
-                "            set {sp::drop-locked} to false\n" +
-                "            send \"&aDropping enabled\" to sender\n" +
-                "        else:\n" +
-                "            set {sp::drop-locked} to true\n" +
-                "            send \"&cDropping disabled\" to sender\n" +
-                "\n" +
-                "on drop:\n" +
-                "    if {sp::drop-locked} is true:\n" +
-                "        cancel event\n");
+        List<String> lines = Files.readAllLines(file);
+        if (!lines.isEmpty() && lines.get(0).startsWith("# Installed by Skript Port")) {
+            Files.delete(file);
+            System.out.println("[Skript Port] Removed previously installed sp-drop-lock.sk");
+        }
     }
 
     /**
