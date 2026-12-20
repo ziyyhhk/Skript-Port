@@ -4,7 +4,9 @@
   "package": "org.skriptport.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
-    "ArgumentTypesMixin"
+    "ArgumentTypesMixin",
+    "CardboardCommandsMixin",
+    "CommandNodeMixin"
   ],
   "injectors": {
     "defaultRequire": 1

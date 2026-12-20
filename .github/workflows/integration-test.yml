@@ -55,19 +55,24 @@ jobs:
           EOF
           cat > testserver/plugins/Skript/scripts/test.sk <<'EOF'
           on load:
-              broadcast "SPT-LOAD-OK"
+              log "SPT-LOAD-OK"
 
           command /sptest:
               trigger:
-                  send "SPT-CMD-OK"
+                  log "SPT-CMD-OK"
                   if {sptest::ran} is not set:
                       set {sptest::ran} to true
-                      send "SPT-VAR-OK"
+                      log "SPT-VAR-OK"
 
           command /sptestperm:
               permission: sptest.use
               trigger:
-                  send "SPT-PERM-OK"
+                  log "SPT-PERM-OK"
+
+          command /sptestalias:
+              aliases: /sptestalt
+              trigger:
+                  log "SPT-ALIAS-OK"
           EOF
 
       - name: Run server
@@ -80,35 +85,90 @@ jobs:
           exec 3> cmdpipe
           ready=0
           for i in $(seq 1 150); do
-            if grep -q "Finished loading\|Done (" server.log 2>/dev/null; then ready=1; break; fi
+            if grep -q "Done (" server.log 2>/dev/null; then ready=1; break; fi
             if ! kill -0 $SERVER 2>/dev/null; then break; fi
             sleep 2
           done
-          echo "ready=$ready"
+          scripts_loaded=0
           if [ "$ready" = "1" ]; then
-            # Give Skript time to load scripts after Done (async).
-            sleep 15
+            for i in $(seq 1 60); do
+              if grep -q "Finished loading" server.log 2>/dev/null; then scripts_loaded=1; break; fi
+              if ! kill -0 $SERVER 2>/dev/null; then break; fi
+              sleep 2
+            done
+          fi
+          echo "ready=$ready scripts_loaded=$scripts_loaded"
+          if [ "$scripts_loaded" = "1" ]; then
+            sleep 2
+            # Initial state: command, variable, permission and alias.
             echo "sptest" >&3
-            sleep 5
+            sleep 3
+            echo "sptestperm" >&3
+            sleep 2
+            echo "sptestalt" >&3
+            sleep 2
+            # Reload #1: commands must be unregistered and registered again.
             echo "sk reload test.sk" >&3
             sleep 8
             echo "sptest" >&3
-            sleep 5
-            echo "skript version" >&3 || true
             sleep 3
+            echo "sptestalias" >&3
+            sleep 2
+            # Reload #2: repeated reloads must keep working.
+            echo "sk reload test.sk" >&3
+            sleep 8
+            echo "sptest" >&3
+            sleep 3
+            echo "sptestalt" >&3
+            sleep 2
           fi
           echo "stop" >&3 || true
           exec 3>&-
           wait $SERVER
           echo "----- filtered server.log -----"
-          grep -E "Skript|SPT-|sptest|sk reload|Done \(|ERROR|Exception|Caused by|Finished loading" server.log | tail -n 150 || true
+          grep -E "Skript|SPT-|sptest|sk reload|Reloading|Done \(|ERROR|Exception|Caused by|Finished loading" server.log | tail -n 200 || true
           echo "----- result -----"
           fail=0
-          for marker in "SPT-LOAD-OK" "SPT-CMD-OK" "SPT-VAR-OK"; do
-            if grep -q "$marker" server.log; then
-              echo "PASS: $marker"
+          check_min() {
+            local marker="$1" min="$2" count
+            count=$(grep -c "$marker" server.log || true)
+            if [ "$count" -ge "$min" ]; then
+              echo "PASS: $marker ($count >= $min)"
             else
-              echo "FAIL: $marker not found"
+              echo "FAIL: $marker count $count < $min"
+              fail=1
+            fi
+          }
+          check_exact() {
+            local marker="$1" expected="$2" count
+            count=$(grep -c "$marker" server.log || true)
+            if [ "$count" -eq "$expected" ]; then
+              echo "PASS: $marker ($count == $expected)"
+            else
+              echo "FAIL: $marker count $count != $expected"
+              fail=1
+            fi
+          }
+          if [ "$scripts_loaded" != "1" ]; then
+            echo "FAIL: Skript did not finish loading scripts"
+            fail=1
+          fi
+          check_min "SPT-LOAD-OK" 3
+          check_min "SPT-CMD-OK" 3
+          check_exact "SPT-VAR-OK" 1
+          check_min "SPT-PERM-OK" 1
+          check_min "SPT-ALIAS-OK" 3
+          reload_count=$(grep -c "Reloading.*test.sk" server.log || true)
+          if [ "$reload_count" -ge 2 ]; then
+            echo "PASS: script reload ($reload_count)"
+          else
+            echo "FAIL: expected at least 2 script reloads, saw $reload_count"
+            fail=1
+          fi
+          for bad in "Unknown command" "Unexpected exception" "NullPointerException" "NoSuchMethodException" "IllegalAccessException" "ScriptCommandRegistrar" "Unhandled exception"; do
+            if grep -q "$bad" server.log; then
+              echo "FAIL: found '$bad' in server.log"
+              grep -n "$bad" server.log | head -n 20 || true
               fail=1
             fi
           done

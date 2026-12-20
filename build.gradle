@@ -1,3 +1,19 @@
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+
+buildscript {
+	repositories {
+		mavenCentral()
+	}
+	dependencies {
+		// Build-time bytecode patch for the bundled Cardboard jar (Java 25 class files).
+		classpath 'org.ow2.asm:asm:9.11.1'
+	}
+}
+
 plugins {
 	id 'java'
 }
@@ -21,7 +37,7 @@ dependencies {
 	// Fabric Loader API only (PreLaunchEntrypoint, FabricLoader).
 	compileOnly "net.fabricmc:fabric-loader:${project.loader_version}"
 
-	// Mixin for the Paper API gap fix.
+	// Mixin for the Paper API / Cardboard gap fixes.
 	compileOnly "net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7"
 
 	// Paper API (compile only; the server provides it at runtime via Cardboard).
@@ -41,12 +57,71 @@ tasks.withType(JavaCompile).configureEach {
 	options.release = 25
 }
 
+def patchedCardboardJar = layout.buildDirectory.file('patched/Cardboard-26.1.2.jar')
+
+// Skript's ScriptCommandRegistrar looks up CraftServer#syncCommands with a public
+// MethodHandles.Lookup. Cardboard declares it private, so make it public in the
+// bundled Cardboard jar. (Fabric access wideners are only applied to Minecraft
+// game classes, not to org.bukkit.craftbukkit.*, so this is the reliable place.)
+tasks.register('patchCardboardJar') {
+	def inputJar = file('libs/Cardboard-26.1.2.jar')
+	def outputJar = patchedCardboardJar.get().asFile
+	inputs.file(inputJar)
+	outputs.file(outputJar)
+	doLast {
+		def patchCraftServer = { byte[] bytes ->
+			def reader = new ClassReader(bytes)
+			def writer = new ClassWriter(reader, 0)
+			reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+				@Override
+				MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+					if (name == 'syncCommands' && descriptor == '()V') {
+						access = (access & ~Opcodes.ACC_PRIVATE & ~Opcodes.ACC_PROTECTED & ~Opcodes.ACC_PUBLIC) | Opcodes.ACC_PUBLIC
+					}
+					return super.visitMethod(access, name, descriptor, signature, exceptions)
+				}
+			}, 0)
+			return writer.toByteArray()
+		}
+
+		outputJar.parentFile.mkdirs()
+		def zin = new java.util.zip.ZipInputStream(new java.io.FileInputStream(inputJar))
+		def zout = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(outputJar))
+		boolean patched = false
+		try {
+			def entry
+			while ((entry = zin.nextEntry) != null) {
+				byte[] bytes = zin.readAllBytes()
+				if (entry.name == 'org/bukkit/craftbukkit/CraftServer.class') {
+					bytes = patchCraftServer(bytes)
+					patched = true
+				}
+				def outEntry = new java.util.zip.ZipEntry(entry.name)
+				if (entry.time != -1L) {
+					outEntry.time = entry.time
+				}
+				zout.putNextEntry(outEntry)
+				zout.write(bytes)
+				zout.closeEntry()
+				zin.closeEntry()
+			}
+		} finally {
+			zout.close()
+			zin.close()
+		}
+		if (!patched) {
+			throw new GradleException("CraftServer.class not found in ${inputJar}")
+		}
+	}
+}
+
 jar {
+	dependsOn tasks.named('patchCardboardJar')
 	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
 	// Fabric nested mods (Jar-in-Jar) - loaded by Fabric Loader.
 	into('META-INF/jars') {
-		from('libs/Cardboard-26.1.2.jar')
+		from(patchedCardboardJar)
 		from('libs/iCommon-Fabric-26.1.2.jar')
 	}
 
