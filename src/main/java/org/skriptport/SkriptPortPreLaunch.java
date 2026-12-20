@@ -182,6 +182,14 @@ public class SkriptPortPreLaunch implements PreLaunchEntrypoint {
 
     private static String databaseSection() {
         return "databases:\n" +
+                "\tdatabase 1:\n" +
+                "\t\ttype: disabled\n" +
+                "\t\tpattern: .*\n" +
+                "\t\tmonitor changes: false\n" +
+                "\t\tmonitor interval: 20 seconds\n" +
+                "\t\tfile: ./Skript/variables.db\n" +
+                "\t\tbackup interval: 2 hours\n" +
+                "\t\tbackups to keep: -1\n" +
                 "\tdefault:\n" +
                 "\t\ttype: CSV\n" +
                 "\t\tpattern: .*\n" +
