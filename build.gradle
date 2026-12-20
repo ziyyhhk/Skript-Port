@@ -3,7 +3,9 @@ import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.AbstractInsnNode
 import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.FrameNode
+import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.LabelNode
 import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LineNumberNode
@@ -72,6 +74,10 @@ def patchedCardboardJar = layout.buildDirectory.file('patched/Cardboard-26.1.2.j
 // 2. Cardboard loads Bukkit plugins from plugins/ and creates that folder on startup.
 //    Point its plugin directory at Skript/ instead, so the mod has one visible folder
 //    (Skript/) holding the bundled engine jar and all Skript data.
+// 3. Cardboard's CommandSource#getBukkitSender default method throws AbstractMethodError
+//    for sources without a player/entity (the dummy stack vanilla uses when building the
+//    command-tree packet on join). Skript evaluates command permission predicates there,
+//    so players were kicked on join. Fall back to the console sender, like the server branch.
 tasks.register('patchCardboardJar') {
 	def inputJar = file('libs/Cardboard-26.1.2.jar')
 	def outputJar = patchedCardboardJar.get().asFile
@@ -120,6 +126,42 @@ tasks.register('patchCardboardJar') {
 				throw new GradleException("No '${from}' literals patched in ${node.name}.${methodName}")
 			}
 		}
+		def replaceThrowWithConsoleSender = { ClassNode node, String methodName, String methodDesc ->
+			def methods = node.methods.findAll { m -> m.name == methodName && m.desc == methodDesc }
+			if (methods.size() != 1) {
+				throw new GradleException("Expected 1 method ${methodName}${methodDesc} in ${node.name}, found ${methods.size()}")
+			}
+			def insns = methods[0].instructions
+			AbstractInsnNode athrow = null
+			for (AbstractInsnNode insn = insns.getLast(); insn != null; insn = insn.getPrevious()) {
+				if (insn.getOpcode() == Opcodes.ATHROW) {
+					athrow = insn
+					break
+				}
+			}
+			if (athrow == null) {
+				throw new GradleException("No ATHROW found in ${node.name}.${methodName}")
+			}
+			// The throw block starts after a stack-map frame; drop its instructions,
+			// keeping labels/line numbers so debug info stays valid.
+			AbstractInsnNode cursor = athrow.getPrevious()
+			while (cursor != null && !(cursor instanceof FrameNode)) {
+				def prev = cursor.getPrevious()
+				if (cursor.getOpcode() >= 0) {
+					insns.remove(cursor)
+				}
+				cursor = prev
+			}
+			if (cursor == null) {
+				throw new GradleException("No frame before ATHROW in ${node.name}.${methodName}")
+			}
+			// Fall back to the console sender (the same return the server branch uses)
+			// instead of throwing AbstractMethodError for sources without a player/entity.
+			insns.insertBefore(athrow, new FieldInsnNode(Opcodes.GETSTATIC, 'org/bukkit/craftbukkit/CraftServer', 'INSTANCE', 'Lorg/bukkit/craftbukkit/CraftServer;'))
+			insns.insertBefore(athrow, new MethodInsnNode(Opcodes.INVOKEVIRTUAL, 'org/bukkit/craftbukkit/CraftServer', 'getConsoleSender', '()Lorg/bukkit/command/ConsoleCommandSender;', false))
+			insns.insertBefore(athrow, new InsnNode(Opcodes.ARETURN))
+			insns.remove(athrow)
+		}
 		def patchCraftServer = { byte[] bytes ->
 			def node = parseClass(bytes)
 			def sync = node.methods.findAll { it.name == 'syncCommands' && it.desc == '()V' }
@@ -152,6 +194,13 @@ tasks.register('patchCardboardJar') {
 				case 'org/cardboardpowered/mixin/server/dedicated/DedicatedServerMixin':
 					replaceStringInMethod(node, 'init', null, 'plugins', 'Skript', false)
 					break
+				case 'org/cardboardpowered/bridge/commands/CommandSourceBridge':
+				case 'org/cardboardpowered/mixin/commands/CommandSourceMixin':
+					// Sources without a player/entity (e.g. the dummy stack vanilla uses to
+					// build the command-tree packet on join) must not throw AbstractMethodError:
+					// Skript's permission predicates call getSender() while sending commands.
+					replaceThrowWithConsoleSender(node, 'getBukkitSender', '(Lnet/minecraft/commands/CommandSourceStack;)Lorg/bukkit/command/CommandSender;')
+					break
 				default:
 					throw new GradleException("Unexpected class asked to patch: ${node.name}")
 			}
@@ -163,7 +212,9 @@ tasks.register('patchCardboardJar') {
 			'org/cardboardpowered/PaperMetrics.class',
 			'org/cardboardpowered/mixin/CardboardMixinPlugin.class',
 			'org/cardboardpowered/mixin/client/IntegratedServerMixin.class',
-			'org/cardboardpowered/mixin/server/dedicated/DedicatedServerMixin.class'
+			'org/cardboardpowered/mixin/server/dedicated/DedicatedServerMixin.class',
+			'org/cardboardpowered/bridge/commands/CommandSourceBridge.class',
+			'org/cardboardpowered/mixin/commands/CommandSourceMixin.class'
 		] as Set
 
 		outputJar.parentFile.mkdirs()
