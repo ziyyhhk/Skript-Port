@@ -79,6 +79,26 @@ jobs:
               aliases: /sptestalt
               trigger:
                   log "SPT-ALIAS-OK"
+
+          command /sptesttarget <player> <text>:
+              trigger:
+                  log "SPT-TARGET-OK %{arg-1}% %{arg-2}%"
+
+          command /sptestentity <entity>:
+              trigger:
+                  log "SPT-ENTITY-OK %{arg-1}%"
+
+          command /sptestgamemode <gamemode>:
+              trigger:
+                  log "SPT-GM-OK %{arg-1}%"
+
+          command /sptestworld <world>:
+              trigger:
+                  log "SPT-WORLD-OK %{arg-1}%"
+
+          command /sptestuuid <uuid>:
+              trigger:
+                  log "SPT-UUID-OK %{arg-1}%"
           EOF
           # Stray script in the server root: must be auto-imported into Skript/scripts.
           cat > testserver/stray.sk <<'EOF'
@@ -118,12 +138,26 @@ jobs:
             sleep 2
             echo "sptestalt" >&3
             sleep 2
+            # Typed Brigadier arguments (gamemode/world/uuid resolve from console;
+            # player/entity resolve at execution and fail gracefully with nobody online).
+            echo "sptestgamemode creative" >&3
+            sleep 2
+            echo "sptestworld world" >&3
+            sleep 2
+            echo "sptestuuid 123e4567-e89b-12d3-a456-426614174000" >&3
+            sleep 2
+            echo "sptesttarget Steve on" >&3
+            sleep 2
+            echo "sptestentity Steve" >&3
+            sleep 2
             # Reload #1: commands must be unregistered and registered again.
             echo "sk reload test.sk" >&3
             sleep 8
             echo "sptest" >&3
             sleep 3
             echo "sptestalias" >&3
+            sleep 2
+            echo "sptestgamemode survival" >&3
             sleep 2
             # Reload #2: repeated reloads must keep working.
             echo "sk reload test.sk" >&3
@@ -217,6 +251,9 @@ jobs:
           check_min "SPT-PERM-OK" 1
           check_min "SPT-ALIAS-OK" 3
           check_min "SPT-STRAY-OK" 1
+          check_min "SPT-GM-OK" 2
+          check_min "SPT-WORLD-OK" 1
+          check_min "SPT-UUID-OK" 1
           reload_count=$(grep -c "Reloading.*test.sk" server.log || true)
           if [ "$reload_count" -ge 2 ]; then
             echo "PASS: script reload ($reload_count)"
@@ -224,7 +261,7 @@ jobs:
             echo "FAIL: expected at least 2 script reloads, saw $reload_count"
             fail=1
           fi
-          for bad in "Unknown command" "Unexpected exception" "NullPointerException" "NoSuchMethodException" "IllegalAccessException" "ScriptCommandRegistrar" "Unhandled exception" "Mixin apply failed" "InjectionError" "Skript variable load error" "Cannot create the database file" "Unable to load (all) variables"; do
+          for bad in "Unknown command" "Unexpected exception" "NullPointerException" "NoSuchMethodException" "IllegalAccessException" "ScriptCommandRegistrar" "Unhandled exception" "Mixin apply failed" "InjectionError" "Skript variable load error" "Cannot create the database file" "Unable to load (all) variables" "NoSuchElementException" "VanillaArgumentProvider" "Severe Error" "An error occurred while trying to load a Structure"; do
             if grep -q "$bad" server.log; then
               echo "FAIL: found '$bad' in server.log"
               grep -n "$bad" server.log | head -n 20 || true
