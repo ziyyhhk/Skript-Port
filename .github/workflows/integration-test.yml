@@ -1,0 +1,130 @@
+name: Integration Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  server-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build mod
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon --stacktrace
+
+      - name: Download Fabric server and Fabric API
+        run: |
+          mkdir -p testserver/mods testserver/plugins/Skript/scripts
+          curl -fsSL -o testserver/server.jar "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/server/jar"
+          curl -fsSL -o testserver/mods/fabric-api.jar "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.155.5%2B26.1.2/fabric-api-0.155.5%2B26.1.2.jar"
+
+      - name: Install mod and test script
+        run: |
+          set -euo pipefail
+          jar=$(ls build/libs/skript-port-*+mc26.1.jar | grep -v sources | head -n1)
+          echo "Using mod jar: $jar"
+          cp "$jar" testserver/mods/
+          printf 'eula=true\n' > testserver/eula.txt
+          cat > testserver/server.properties <<'EOF'
+          online-mode=false
+          level-type=minecraft:flat
+          spawn-protection=0
+          view-distance=3
+          simulation-distance=3
+          max-players=2
+          enable-rcon=false
+          motd=SkriptPort integration test
+          EOF
+          cat > testserver/plugins/Skript/scripts/test.sk <<'EOF'
+          on load:
+              broadcast "SPT-LOAD-OK"
+
+          command /sptest:
+              trigger:
+                  send "SPT-CMD-OK"
+                  if {sptest::ran} is not set:
+                      set {sptest::ran} to true
+                      send "SPT-VAR-OK"
+
+          command /sptestperm:
+              permission: sptest.use
+              trigger:
+                  send "SPT-PERM-OK"
+          EOF
+
+      - name: Run server
+        run: |
+          set -uo pipefail
+          cd testserver
+          mkfifo cmdpipe
+          ( java -Xms512M -Xmx2G -jar server.jar nogui < cmdpipe 2>&1 | tee server.log; echo "EXIT=${PIPESTATUS[0]}" > server.exit ) &
+          SERVER=$!
+          exec 3> cmdpipe
+          ready=0
+          for i in $(seq 1 150); do
+            if grep -q "Finished loading\|Done (" server.log 2>/dev/null; then ready=1; break; fi
+            if ! kill -0 $SERVER 2>/dev/null; then break; fi
+            sleep 2
+          done
+          echo "ready=$ready"
+          if [ "$ready" = "1" ]; then
+            # Give Skript time to load scripts after Done (async).
+            sleep 15
+            echo "sptest" >&3
+            sleep 5
+            echo "sk reload test.sk" >&3
+            sleep 8
+            echo "sptest" >&3
+            sleep 5
+            echo "skript version" >&3 || true
+            sleep 3
+          fi
+          echo "stop" >&3 || true
+          exec 3>&-
+          wait $SERVER
+          echo "----- filtered server.log -----"
+          grep -E "Skript|SPT-|sptest|sk reload|Done \(|ERROR|Exception|Caused by|Finished loading" server.log | tail -n 150 || true
+          echo "----- result -----"
+          fail=0
+          for marker in "SPT-LOAD-OK" "SPT-CMD-OK" "SPT-VAR-OK"; do
+            if grep -q "$marker" server.log; then
+              echo "PASS: $marker"
+            else
+              echo "FAIL: $marker not found"
+              fail=1
+            fi
+          done
+          if [ "$fail" != "0" ]; then
+            echo "----- full server.log tail -----"
+            tail -n 200 server.log || true
+            exit 1
+          fi
+
+      - name: Upload server log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-log
+          path: |
+            testserver/server.log
+            testserver/plugins/Skript/config.sk
+            testserver/plugins/Skript/scripts/test.sk
+          if-no-files-found: warn
